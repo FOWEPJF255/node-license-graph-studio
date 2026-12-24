@@ -1,29 +1,48 @@
 import { randomUUID } from 'node:crypto';
 
 const baseUrl = 'https://api-m.sandbox.paypal.com';
+const DEFAULT_TIMEOUT_MS = 15000;
 const credentials = () => ({ id: process.env.PAYPAL_CLIENT_ID, secret: process.env.PAYPAL_CLIENT_SECRET });
 export const paypalConfigured = () => Boolean(credentials().id && credentials().secret);
 
-async function accessToken(fetcher = fetch) {
+function isAbortOrTimeout(error) {
+  return error?.name === 'TimeoutError' || error?.name === 'AbortError' || error?.cause?.name === 'TimeoutError';
+}
+
+async function accessToken(fetcher = fetch, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const { id, secret } = credentials();
   if (!id || !secret) throw new Error('PayPal Sandbox 凭据未配置');
-  const response = await fetcher(`${baseUrl}/v1/oauth2/token`, {
-    method: 'POST',
-    headers: { Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'grant_type=client_credentials'
-  });
+  let response;
+  try {
+    response = await fetcher(`${baseUrl}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=client_credentials',
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    if (isAbortOrTimeout(error)) throw new Error(`PayPal Sandbox 访问令牌请求超时（${timeoutMs}ms），已退出等待`);
+    throw error;
+  }
   const data = await response.json();
   if (!response.ok || !data.access_token) throw new Error('无法取得 PayPal Sandbox 访问令牌');
   return data.access_token;
 }
 
-export async function paypalRequest(path, { method = 'GET', body, requestId = randomUUID(), fetcher = fetch } = {}) {
-  const token = await accessToken(fetcher);
-  const response = await fetcher(`${baseUrl}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'return=representation', 'PayPal-Request-Id': requestId },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) })
-  });
+export async function paypalRequest(path, { method = 'GET', body, requestId = randomUUID(), fetcher = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const token = await accessToken(fetcher, timeoutMs);
+  let response;
+  try {
+    response = await fetcher(`${baseUrl}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'return=representation', 'PayPal-Request-Id': requestId },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    if (isAbortOrTimeout(error)) throw new Error(`PayPal Sandbox 请求超时（${timeoutMs}ms），已退出等待`);
+    throw error;
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(`PayPal Sandbox 请求失败 (${response.status}): ${data.name || '未知错误'}`);
   return data;

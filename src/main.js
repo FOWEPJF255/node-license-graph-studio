@@ -6,6 +6,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { demoScene, catalog as demoCatalog } from './demo-data.js';
 import { inspectScene, optimizeRepairs, applyRepairs } from './engine.js';
 import { localizePage, translateMessage } from './i18n.js';
+import { validateScene } from './validate-scene.js';
 import './style.css';
 
 const app = document.querySelector('#app');
@@ -116,7 +117,7 @@ function renderAI(selected) {
         sceneData.version += 1; unlocked = false; demoUnlocked = false; render(); notify('已应用人工核验的许可结论。');
       });
     } catch (error) { document.querySelector('#ai-result').textContent = error.message; }
-    finally { button.disabled = false; button.textContent = '分析当前资源的许可'; }
+    finally { button.disabled = false; button.textContent = translateMessage('分析当前资源的许可'); }
   });
 }
 
@@ -169,7 +170,7 @@ async function exportRepaired() {
     const url = URL.createObjectURL(new Blob([zip], { type: 'application/zip' })); const link = document.createElement('a'); link.href = url; link.download = `${sceneData.id}-repaired-pack.zip`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify('场景包已生成：GLB、PNG、WAV、许可与映射清单。');
   } catch (error) { notify(`导出失败：${error.message}`); }
-  finally { button.disabled = false; button.textContent = '导出修复场景包 ↓'; }
+  finally { button.disabled = false; button.textContent = translateMessage('导出修复场景包 ↓'); }
 }
 function makeAlarmWav() {
   const rate = 22050, seconds = 1.2, count = Math.floor(rate * seconds);
@@ -234,13 +235,6 @@ async function onUpload(event) {
   } catch (error) { notify(`导入失败：${error.message}`); }
   event.target.value = '';
 }
-function validateScene(scene) {
-  if (!scene || !Array.isArray(scene.objects) || !Array.isArray(scene.assets) || !scene.id || !scene.title) throw new Error('JSON 缺少 scene、objects 或 assets 字段。');
-  const objectIds = new Set(scene.objects.map(item => item.id));
-  if (scene.assets.some(asset => !asset.id || !Array.isArray(asset.usedBy) || asset.usedBy.some(id => !objectIds.has(id)))) throw new Error('资源依赖引用了不存在的场景物体。');
-  scene.version ||= 1;
-}
-
 let renderer, camera, controls, threeScene, objectMeshes = new Map(), frameId;
 function initThree() {
   const container = document.querySelector('#scene-canvas');
