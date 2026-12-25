@@ -7,6 +7,12 @@ import { demoScene, catalog as demoCatalog } from './demo-data.js';
 import { inspectScene, optimizeRepairs, applyRepairs } from './engine.js';
 import { localizePage, translateMessage } from './i18n.js';
 import { validateScene } from './validate-scene.js';
+import {
+  extractImportedSceneData,
+  captureWorldMatrix,
+  applyCapturedWorldTransform,
+  cloneMaterialsForExport
+} from './scene-geometry.js';
 import './style.css';
 
 const app = document.querySelector('#app');
@@ -149,14 +155,16 @@ async function exportRepaired() {
       if (!original) continue;
       const clone = original.clone(true);
       const sourceMeshes = []; original.traverse(mesh => { if (mesh.isMesh) sourceMeshes.push(mesh); });
+      const shouldReplace = object.assetIds.includes('metal-tex') && purchasedAssetIds.has('metal-tex');
       let meshIndex = 0;
       clone.traverse(mesh => { mesh.userData = {}; if (!mesh.isMesh) return;
         const sourceMesh = sourceMeshes[meshIndex++];
+        if (sourceMesh.userData.capturedWorldMatrix) {
+          applyCapturedWorldTransform(mesh, sourceMesh.userData.capturedWorldMatrix);
+        }
         const base = sourceMesh.userData.originalMaterial || sourceMesh.material;
-        const source = Array.isArray(base) ? base[0] : base;
-        const mat = source.clone(); mat.emissive = new THREE.Color('#000000'); mat.emissiveIntensity = 0;
-        if (object.assetIds.includes('metal-tex') && purchasedAssetIds.has('metal-tex')) { mat.map = replacementTexture; mat.color.set('#ffffff'); mat.needsUpdate = true; }
-        mesh.material = mat; mesh.userData = {};
+        mesh.material = cloneMaterialsForExport(base, { shouldReplace, replacementTexture });
+        mesh.userData = {};
       });
       exportRoot.add(clone);
     }
@@ -222,14 +230,9 @@ async function onUpload(event) {
     } else if (/\.glb$/i.test(file.name)) {
       const buffer = await file.arrayBuffer();
       const gltf = await new GLTFLoader().parseAsync(buffer, '');
-      const objects = [], assetMap = new Map(); let index = 0;
-      gltf.scene.traverse(node => { if (!node.isMesh) return; const id = `mesh-${++index}`; const material = Array.isArray(node.material) ? node.material[0] : node.material; const assetId = `material-${material?.uuid || 'default'}`; const assetName = material?.name || `材质 ${assetMap.size + 1}`;
-        objects.push({ id, name: node.name || `物体 ${index}`, kind: 'mesh', position: node.position.toArray(), assetIds: [assetId] });
-        if (!assetMap.has(assetId)) assetMap.set(assetId, { id: assetId, name: assetName, type: 'texture', usedBy: [], license: { status: 'unknown', reviewed: false } });
-        assetMap.get(assetId).usedBy.push(id);
-      });
-      if (!objects.length) throw new Error('GLB 中没有可分析的网格物体。');
-      sceneData = { id: `import-${Date.now()}`, version: 1, title: file.name, objects, assets: [...assetMap.values()] }; catalog = []; imported3D = gltf.scene; buildImported3D();
+      sceneData = extractImportedSceneData(gltf.scene, file.name);
+      validateScene(sceneData);
+      catalog = []; imported3D = gltf.scene; buildImported3D();
     } else throw new Error('目前支持 .glb 和项目场景清单 .json。');
     selectedId = sceneData.assets[0]?.id; unlocked = false; demoUnlocked = false; previewRepair = false; render(); notify('已本地导入。缺少许可凭据的资源均标为待核验。');
   } catch (error) { notify(`导入失败：${error.message}`); }
@@ -265,10 +268,17 @@ function buildDemo3D() {
   if (sceneData.objects.length && sceneData.id !== demoScene.id) { camera.position.set(8, 7, 10); controls.target.set(0, 0, 0); }
 }
 function buildImported3D() {
-  clearModel(); if (!imported3D) return; modelRoot.add(imported3D);
+  clearModel(); if (!imported3D) return;
+  imported3D.updateMatrixWorld(true);
+  const meshes = [];
+  imported3D.traverse(node => {
+    if (!node.isMesh) return;
+    node.userData.capturedWorldMatrix = captureWorldMatrix(node);
+    meshes.push(node);
+  });
+  modelRoot.add(imported3D);
   const box = new THREE.Box3().setFromObject(imported3D); const size = box.getSize(new THREE.Vector3()); const center = box.getCenter(new THREE.Vector3());
   const max = Math.max(size.x, size.y, size.z, 0.1); imported3D.scale.multiplyScalar(5 / max); imported3D.position.sub(center.multiplyScalar(5 / max));
-  const meshes = []; imported3D.traverse(node => { if (node.isMesh) meshes.push(node); });
   sceneData.objects.forEach((object, index) => objectMeshes.set(object.id, meshes[index]));
   camera.position.set(8, 7, 10); controls.target.set(0, 0, 0);
 }
@@ -277,8 +287,11 @@ function update3D(selected) {
     const affected = selected?.usedBy.includes(id);
     object.traverse(node => { if (!node.isMesh) return;
       if (!node.userData.originalMaterial) node.userData.originalMaterial = node.material;
-      if (affected) { const mat = Array.isArray(node.userData.originalMaterial) ? node.userData.originalMaterial[0] : node.userData.originalMaterial; node.material = mat.clone(); node.material.emissive = new THREE.Color(previewRepair ? '#247d62' : '#5b4ab0'); node.material.emissiveIntensity = .75; }
-      else node.material = node.userData.originalMaterial;
+      if (affected) {
+        const tint = m => { const mat = m.clone(); mat.emissive = new THREE.Color(previewRepair ? '#247d62' : '#5b4ab0'); mat.emissiveIntensity = .75; return mat; };
+        const base = node.userData.originalMaterial;
+        node.material = Array.isArray(base) ? base.map(tint) : tint(base);
+      } else node.material = node.userData.originalMaterial;
     });
   }
 }
