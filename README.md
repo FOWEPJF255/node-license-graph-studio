@@ -1,5 +1,9 @@
 # NODE — License Graph Studio
 
+[![Offline Checks](https://github.com/FOWEPJF255/node-license-graph-studio/actions/workflows/offline-checks.yml/badge.svg)](https://github.com/FOWEPJF255/node-license-graph-studio/actions/workflows/offline-checks.yml)
+[![Release](https://img.shields.io/github/v/release/FOWEPJF255/node-license-graph-studio)](https://github.com/FOWEPJF255/node-license-graph-studio/releases/latest)
+[![Demo](https://img.shields.io/badge/demo-GitHub%20Pages-0ea5e9)](https://fowepjf255.github.io/node-license-graph-studio/?lang=en)
+
 NODE helps 3D creators find and repair licensing blockers before delivering a scene. One shared material or sound can affect several objects; the dependency graph shows that impact and computes the least-cost set of replacements that clears every blocker.
 
 This is a local, single-user MVP for the PayPal AI Hackathon. The included scene and replacement assets are generated in code. Inspection and local demo export work without a PayPal account or AI model.
